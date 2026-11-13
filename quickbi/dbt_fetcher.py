@@ -193,9 +193,9 @@ class DbtFetcher:
                 dramas = sorted({d.get('drama_id') or '' for d in dim
                                  if not d.get('optimizer') and (d.get('channel') or '').lower() == ch})
                 part = []
+                # 空剧目也要单独拉 (drama_id=''), 见 DBT_API_INTEGRATION.md 5.1
                 for did in dramas:
-                    if did:
-                        part.extend(self._call(DETAIL_API, date, date, {'channel': ch, 'drama_id': did}))
+                    part.extend(self._call(DETAIL_API, date, date, {'channel': ch, 'drama_id': did}))
             rows.extend(r for r in part if not r.get('optimizer'))
 
         # 5. Agg 校验: 不通过拒绝落库
@@ -226,10 +226,10 @@ class DbtFetcher:
                              if (d.get('optimizer') or '') == base.get('optimizer', '')
                              and (not base.get('channel')
                                   or (d.get('channel') or '').lower() == base['channel'])})
+        # 空剧目也是一个切片 (drama_id='' 只返回剧目为空的行), 跳过会丢数据, 见 DBT_API_INTEGRATION.md 5.1;
+        # 渠道的取值上面已排除空值, 不受影响
         out: List[Dict] = []
         for v in values:
-            if not v:
-                continue
             sub = dict(base)
             sub[key] = v
             out.extend(self._pull_sliced(date, sub, fallback_keys[1:], dim))
