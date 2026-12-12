@@ -235,5 +235,28 @@ class EmptyDramaSliceTest(unittest.TestCase):
         self.assertEqual(len(calls), 3, '不应多出请求')
 
 
+class CampaignApiSourceTest(unittest.TestCase):
+
+    def test_full_day_fetch_calls_only_ab_dataset_apis(self):
+        with patch.object(dbt_fetcher, 'Client'):
+            f = DbtFetcher()
+        called = set()
+
+        def fake_call(api_id, date_from, date_to, extra=None, max_retries=3):
+            called.add(api_id)
+            if api_id == dbt_fetcher.AGG_API:
+                return [{'total_spend': '10', 'row_count': 1}]
+            if api_id == dbt_fetcher.DIMCOUNT_API:
+                return [{'optimizer': 'alvin', 'channel': 'meta', 'drama_id': 'd1'}]
+            return [{'optimizer': 'alvin', 'spend': '10', 'kst_date': date_from,
+                     'campaign_id': 'c1', 'country_code': 'US'}]
+
+        f._call = fake_call
+        f.fetch_campaign_day('20261212')
+
+        self.assertEqual(called, {'90ef9abd2a8a', '0ae7df4fa8a3', 'b2a7f74c668a'},
+                         '明细/聚合/维度清单都应读 [AB] 新表的接口, 不应再调旧表接口')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

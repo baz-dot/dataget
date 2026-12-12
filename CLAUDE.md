@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-这是一个广告数据采集、存储和播报系统,主要服务于短剧出海业务的广告投放监控。广告投放数据来自 QuickBI dbt 数据服务(与看板 [DBT] Marketer Performance 同源同口径),存储到 BigQuery,并通过飞书机器人进行日报和实时播报。素材侧另有 XMP/DataEye 爬虫(独立业务线)。
+这是一个广告数据采集、存储和播报系统,主要服务于短剧出海业务的广告投放监控。广告投放数据来自 QuickBI dbt 数据服务(与看板 [AB] Marketer Performance 同源同口径,菜单 MKT New Dashboard Test > Marketer Performance),存储到 BigQuery,并通过飞书机器人进行日报和实时播报。素材侧另有 XMP/DataEye 爬虫(独立业务线)。
 
 **铁律: 播报数字必须与看板 https://bi.aliyun.com/product/vigloo.htm?menuId=eaf02d95-131d-4ccc-8b72-496021131956 一致。**
 
@@ -15,10 +15,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 1. **数据采集层**
    - `quickbi/dbt_fetcher.py` - **广告数据采集器(主力)**: dbt 数据服务切片拉取 + Agg 校验 + country 归一化
-     - 明细 API `4f9f9ced4bf1` 单次上限 1 万行,一天 6-9 万行,按 投手→+渠道→+剧目 降级切片
+     - 明细 API `90ef9abd2a8a` 单次上限 1 万行,一天 6-9 万行,按 投手→+渠道→+剧目 降级切片
      - 过滤值必须用底层原始值(渠道 `meta` 小写,显示值是 `Meta`)
-     - 聚合 API `dbe6d5561d89` 校验 spend 差异 <0.5% 才落库
-     - overview API `bde60da44aa2` 拉大盘 total_revenue + batched_time(上游停更检测)
+     - 聚合 API `0ae7df4fa8a3` 校验 spend 差异 <0.5% 才落库
+     - 明细/聚合/维度清单读看板所在的新表 `[AB] Adgroup Ad Dataset`,该数据集有 **30 分钟查询缓存**:
+       同样的参数 30 分钟内重查拿到的是第一次的结果。整点采集间隔 60 分钟不受影响;手动重跑、排查对数时要留意,
+       见 `docs/DBT_API_INTEGRATION.md` 5.7
+     - overview API `bde60da44aa2` 拉大盘 total_revenue + batched_time(上游停更检测),仍读旧表 `[DBT] Overview Dataset`
    - `quickbi/test_quickbi.py` - [旧] 旧口径采集器,已停用,留档
    - `scraper.py` / `dataeye_scraper.py` / `xmp/xmp_scheduler.py` - 素材爬虫(独立业务线)
 
@@ -272,9 +275,9 @@ ALIYUN_ACCESS_KEY_ID=xxx
 ALIYUN_ACCESS_KEY_SECRET=xxx
 
 # dbt 数据服务 api_id (有默认值, 一般无需配置)
-# DBT_DETAIL_API_ID=4f9f9ced4bf1
-# DBT_AGG_API_ID=dbe6d5561d89
-# DBT_DIMCOUNT_API_ID=43f9a682c64c
+# DBT_DETAIL_API_ID=90ef9abd2a8a
+# DBT_AGG_API_ID=0ae7df4fa8a3
+# DBT_DIMCOUNT_API_ID=b2a7f74c668a
 # DBT_OVERVIEW_API_ID=bde60da44aa2
 
 # XMP 配置

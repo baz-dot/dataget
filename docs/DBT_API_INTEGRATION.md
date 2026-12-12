@@ -1,19 +1,22 @@
 # dbt 数据服务对接文档
 
-> 广告投放数据(短剧出海)取数接口对接指南。数据与看板 **[DBT] Marketer Performance** 同源同口径。
+> 广告投放数据(短剧出海)取数接口对接指南。数据与看板 **[AB] Marketer Performance**(菜单 MKT New Dashboard Test > Marketer Performance)同源同口径。
 > 参考实现: [quickbi/dbt_fetcher.py](../quickbi/dbt_fetcher.py) (生产采集器,含全部逻辑)
-> 维护: 数据采集组 | 更新: 2026-08-09
+> 维护: 数据采集组 | 更新: 2026-12-12
 
 ---
 
 ## 1. 概述
 
-数据来自阿里云 QuickBI **数据服务 API**(dbt 数据集,Key data 空间),底层数据集:
+数据来自阿里云 QuickBI **数据服务 API**(Key data 空间),底层数据集:
 
 | 数据集 | 用途 |
 |---|---|
-| `Campaign_Ad_dataset_dbt` (vigloo_dm) | campaign 明细(投放 + 归因) |
-| `Overview_dataset_dbt` (vigloo_dm) | 大盘收入(含自然量老用户) |
+| `[AB] Adgroup Ad Dataset` (`vigloo_dm.v_ab_campaign_ad_dataset`) | campaign 明细(投放 + 归因),看板读的就是这张表 |
+| `[DBT] Overview Dataset` (vigloo_dm) | 大盘收入(含自然量老用户)。新表侧暂无对应的数据服务 API,仍读旧表 |
+
+2026-12-09 前后看板从 `[DBT] Adgroup Ad Dataset`(`vigloo_dm.v_campaign_ad_dataset`)换到了 `[AB]` 新表,
+旧表的归因字段(MMP 收入、买量新增)从 12-08 起不再可信,消耗两边一致。明细/聚合/维度清单三个接口已随看板换到新表。
 
 **铁律: 取到的数字必须与看板一致。** 看板地址: https://bi.aliyun.com/product/vigloo.htm?menuId=eaf02d95-131d-4ccc-8b72-496021131956
 
@@ -39,10 +42,14 @@ Endpoint 固定: `quickbi-public.cn-hangzhou.aliyuncs.com`
 
 | api_id | API 名称 | 用途 | 单次上限 |
 |---|---|---|---|
-| `4f9f9ced4bf1` | Get_Campaign_Data_dbt_ax_mkt | **明细**: 逐 campaign×国家 行级数据 | **1 万行(会静默截断)** |
-| `dbe6d5561d89` | Get_Campaign_Agg_dbt_ax_mkt | **聚合**: 全天 total_spend + row_count,用作校验基准 | 1 行 |
-| `43f9a682c64c` | Get_Campaign_DimCount_dbt_ax_mkt | **维度清单**: 当天出现的 optimizer×channel×drama_id 组合,用于切片规划 | 数百行 |
-| `bde60da44aa2` | Get_overview_data_dbt | **大盘**: total_revenue(SUM)+spend(SUM)+batched_time | 1~数行 |
+| `90ef9abd2a8a` | Get_Campaign_Data_ab_ax_mkt | **明细**: 逐 campaign×国家 行级数据 | **1 万行(会静默截断)** |
+| `0ae7df4fa8a3` | Get_Campaign_Agg_ab_ax_mkt | **聚合**: 全天 total_spend + row_count,用作校验基准 | 1 行 |
+| `b2a7f74c668a` | Get_Campaign_DimCount_ab_ax_mkt | **维度清单**: 当天出现的 optimizer×channel×drama_id 组合,用于切片规划 | 数百行 |
+| `bde60da44aa2` | Get_overview_data_dbt | **大盘**: total_revenue(SUM)+spend(SUM)+batched_time(读旧表) | 1~数行 |
+
+前三个读 `[AB] Adgroup Ad Dataset`,带 30 分钟查询缓存(见 5.7)。它们在旧表上的同名接口
+(`4f9f9ced4bf1` / `dbe6d5561d89` / `43f9a682c64c`,名字里是 `_dbt_`)参数和返回字段完全一致,已不再使用。
+新表另有一个批次时间接口 `314510aca04f`(Get_Campaign_BatchedTime_ab_ax_mkt,按渠道返回 `batched_time`),目前没有接入。
 
 ### 请求参数(conditions,JSON 字符串)
 
@@ -71,7 +78,7 @@ client = Client(Config(
 runtime = RuntimeOptions(read_timeout=180000, connect_timeout=30000)
 
 request = models.QueryDataServiceRequest(
-    api_id='4f9f9ced4bf1',
+    api_id='90ef9abd2a8a',
     conditions=json.dumps({
         'kst_date_from': '20260808',
         'kst_date_to': '20260808',
@@ -172,6 +179,27 @@ rows = response.body.result.values or []   # List[Dict]
 - MMP 归因收入**日切后仍持续回传**:当天数据次日仍会上涨 ~0.4%,spend 也有小幅修正。要出 T-1 定稿报表,建议在使用前(而非日切后立刻)重拉一次
 - 全零行(所有指标为 0)可过滤不存,约省 2/3 存储,不影响任何聚合
 
+### 5.7 `[AB]` 数据集有 30 分钟查询缓存
+
+读 `[AB] Adgroup Ad Dataset` 的三个接口(明细、聚合、维度清单)都带查询缓存:
+
+- 缓存按 **接口 + 参数原文** 存。第一次查询时写入,之后 30 分钟内同样的参数直接返回这份结果,期间表更新了也不会失效
+- 新表每小时更新一批,实测在 :16 前后,比旧表晚约 3 分钟(近 30 天旧表 99% 的批次落在 :12~:25)
+- 缓存是数据集侧的设置,OpenAPI 查不到配置项,数据团队不调整
+
+**整点采集不受影响**: 同一组参数相邻两次查询至少隔 60 分钟(整点每小时一次;T-1 两班隔 100 分钟;
+日切班查昨天,上一次查这一天是 23:00 班),上一次留下的缓存早已过期,每次都是现查。
+
+**手动跑和排查时要注意**:
+
+- 同一天的数据 30 分钟内重跑,拿到的是上一次的结果,不是最新的
+- 一次采集如果跨在表更新前后(聚合在更新前查、明细在更新后拉),校验会失败;此后 30 分钟内重跑(包括 Cloud Run 的自动重试)
+  读的还是这批缓存,结果一样。等 30 分钟再跑,手动跑尽量避开每小时 :10~:25
+- 排查时要拿没缓存的结果: 把 `kst_date_to` 往后延到还没有数据的未来日期(查今天时写成 `今天 ~ 今天+7`),
+  参数原文变了就不会命中。延伸出去的日期必须确实没有数据,否则那几天会被一起算进去。
+  日期换格式、加接口没定义的参数都会报 400,不能用
+- 如果缓存时长被调到 1 小时以上,整点采集会读到上一批数据而校验照常通过,症状是播报比看板慢一个批次
+
 ---
 
 ## 6. 时区口径(重要)
@@ -257,8 +285,8 @@ KST 00:00 这一班如果按"KST 今天"去拉,拿到的是刚开始的新一天
 ALIYUN_ACCESS_KEY_ID=xxx
 ALIYUN_ACCESS_KEY_SECRET=xxx
 # api_id 有默认值,一般无需配置
-# DBT_DETAIL_API_ID=4f9f9ced4bf1
-# DBT_AGG_API_ID=dbe6d5561d89
-# DBT_DIMCOUNT_API_ID=43f9a682c64c
+# DBT_DETAIL_API_ID=90ef9abd2a8a
+# DBT_AGG_API_ID=0ae7df4fa8a3
+# DBT_DIMCOUNT_API_ID=b2a7f74c668a
 # DBT_OVERVIEW_API_ID=bde60da44aa2
 ```

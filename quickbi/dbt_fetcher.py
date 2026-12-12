@@ -1,6 +1,7 @@
 """
 Quick BI dbt 数据服务采集器
-数据源: Campaign_Ad_dataset_dbt / Overview_dataset_dbt (vigloo_dm, 与看板 [DBT] Marketer Performance 同源)
+数据源: 明细/聚合/维度清单读 [AB] Adgroup Ad Dataset (vigloo_dm, 与看板 [AB] Marketer Performance 同源);
+       大盘读 [DBT] Overview Dataset (新表侧暂无对应的数据服务 API)
 
 核心机制:
 1. 明细 API 单次返回上限 1 万行, dbt 数据集一天 6-9 万输出行, 必须切片拉取
@@ -13,6 +14,8 @@ Quick BI dbt 数据服务采集器
 6. 跨境链路 (GCP 首尔 -> 阿里云杭州) 不稳时连接会被重置, SDK 包装成 UnretryableException,
    在 SDK 外层按错误信息识别后重试 (只读查询, 重试不产生重复数据)
 7. 日切班: KST 00 点这一班拉 KST 昨天 (见 resolve_fetch_date), 供 00:10 收官播报使用
+8. [AB] 数据集带 30 分钟查询缓存 (按接口 + 参数原文): 同样的参数重查拿到的是第一次的结果, 表更新也不失效。
+   整点采集间隔 60 分钟不受影响; 校验失败后 30 分钟内重跑结果不变, 见 DBT_API_INTEGRATION.md 5.7
 
 用法:
     python quickbi/dbt_fetcher.py            # 拉取 KST 今天并落库 (KST 00 点这一班拉昨天)
@@ -54,9 +57,9 @@ load_dotenv()
 KST_TZ = timezone(timedelta(hours=9))
 
 # dbt 数据服务 API (Key data 空间)
-DETAIL_API = os.getenv('DBT_DETAIL_API_ID', '4f9f9ced4bf1')      # Get_Campaign_Data_dbt_ax_mkt
-AGG_API = os.getenv('DBT_AGG_API_ID', 'dbe6d5561d89')            # Get_Campaign_Agg_dbt_ax_mkt
-DIMCOUNT_API = os.getenv('DBT_DIMCOUNT_API_ID', '43f9a682c64c')  # Get_Campaign_DimCount_dbt_ax_mkt
+DETAIL_API = os.getenv('DBT_DETAIL_API_ID', '90ef9abd2a8a')      # Get_Campaign_Data_ab_ax_mkt
+AGG_API = os.getenv('DBT_AGG_API_ID', '0ae7df4fa8a3')            # Get_Campaign_Agg_ab_ax_mkt
+DIMCOUNT_API = os.getenv('DBT_DIMCOUNT_API_ID', 'b2a7f74c668a')  # Get_Campaign_DimCount_ab_ax_mkt
 OVERVIEW_API = os.getenv('DBT_OVERVIEW_API_ID', 'bde60da44aa2')  # Get_overview_data_dbt
 
 # 单切片行数达到该值视为可能被 1 万行上限截断, 需要降级细分
